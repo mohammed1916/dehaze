@@ -232,12 +232,15 @@ if __name__ == "__main__":
     height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
     fourcc = cv2.VideoWriter_fourcc(*'mp4v')
     mkdir_if_missing(args.save_dir)
-    out_path = os.path.join(args.save_dir, 'semseg_output.mp4')
-    out_writer = cv2.VideoWriter(out_path, fourcc, fps, (width, height))
+
+    tasks = ['semseg', 'normals', 'sal', 'edge', 'human_parts']
+    task_writers = {}
+    for task in tasks:
+        out_path = os.path.join(args.save_dir, f'{task}_output.mp4')
+        task_writers[task] = cv2.VideoWriter(out_path, fourcc, fps, (width, height))
 
     # 🌀 Process video frame by frame
     frame_idx = 0
-    tasks = ['semseg']  # You can add more tasks here
     while True:
         ret, frame = cap.read()
         if not ret:
@@ -253,18 +256,25 @@ if __name__ == "__main__":
         with torch.no_grad():
             out = model(inp)
         meta = {'im_size': ori_size}
-        prediction = get_predictions('semseg', out['semseg'], meta).squeeze()
-        # Ensure prediction is HxWx3 for color
-        if prediction.ndim == 2:
-            prediction = np.stack([prediction]*3, axis=-1)
-        prediction = cv2.cvtColor(prediction, cv2.COLOR_RGB2BGR)
-        prediction = cv2.resize(prediction, (width, height), interpolation=cv2.INTER_NEAREST)
-        out_writer.write(prediction.astype(np.uint8))
+        for task in tasks:
+            prediction = get_predictions(task, out[task], meta)
+            if prediction is None:
+                continue
+            prediction = np.squeeze(prediction)
+            # Post-process for visualization
+            if prediction.ndim == 2:
+                prediction = np.stack([prediction]*3, axis=-1)
+            if task == 'normals':
+                prediction = np.clip(prediction, 0, 255)
+            prediction = cv2.cvtColor(prediction.astype(np.uint8), cv2.COLOR_RGB2BGR)
+            prediction = cv2.resize(prediction, (width, height), interpolation=cv2.INTER_NEAREST)
+            task_writers[task].write(prediction)
         frame_idx += 1
         if frame_idx % 10 == 0:
             print(f"Processed {frame_idx} frames...")
 
     cap.release()
-    out_writer.release()
-    print(f"✅ Video saved to {out_path}")
+    for writer in task_writers.values():
+        writer.release()
+    print(f"✅ Videos saved to {args.save_dir}")
     
